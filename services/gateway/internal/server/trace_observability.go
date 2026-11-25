@@ -333,17 +333,18 @@ func serveJudgeTraces(ctx context.Context, httpCtx khttp.Context, gateway *servi
 	}
 	seen := map[string]bool{}
 	for _, trace := range payload.Traces {
+		traceID := normalizeTempoTraceID(trace.TraceID)
 		start, err := strconv.ParseInt(trace.StartTimeUnixNano, 10, 64)
 		duration, durationErr := parseTempoDuration(trace.DurationMS)
-		if err != nil || durationErr != nil || start <= 0 || !traceIDPattern.MatchString(trace.TraceID) || trace.TraceID == strings.Repeat("0", 32) || seen[trace.TraceID] || duration < 0 {
+		if err != nil || durationErr != nil || start <= 0 || traceID == "" || seen[traceID] || duration < 0 {
 			continue
 		}
-		seen[trace.TraceID] = true
+		seen[traceID] = true
 		serviceName := trace.RootServiceName
 		if _, ok := allowedMetricServices[serviceName]; !ok {
 			serviceName = "other"
 		}
-		result.Traces = append(result.Traces, traceSummary{TraceID: trace.TraceID, Service: serviceName, Name: safeTraceText(trace.RootTraceName), StartedAt: time.Unix(0, start).UTC(), DurationMS: duration})
+		result.Traces = append(result.Traces, traceSummary{TraceID: traceID, Service: serviceName, Name: safeTraceText(trace.RootTraceName), StartedAt: time.Unix(0, start).UTC(), DurationMS: duration})
 		if len(result.Traces) == result.Limit {
 			break
 		}
@@ -361,9 +362,22 @@ func serveJudgeTraces(ctx context.Context, httpCtx khttp.Context, gateway *servi
 	return writeTraceJSON(httpCtx, result)
 }
 
+// Tempo 搜索结果可能省略 Trace ID 的前导零；对外统一为 OTLP 的 32 位格式。
+func normalizeTempoTraceID(value string) string {
+	if len(value) == 0 || len(value) > 32 {
+		return ""
+	}
+	value = strings.Repeat("0", 32-len(value)) + value
+	if !traceIDPattern.MatchString(value) || value == strings.Repeat("0", 32) {
+		return ""
+	}
+	return value
+}
+
 func parseTempoDuration(raw json.RawMessage) (float64, error) {
 	if len(raw) == 0 {
-		return 0, fmt.Errorf("missing duration")
+		// Tempo 的 protobuf JSON 编码会省略值为零的 durationMs。
+		return 0, nil
 	}
 	var numeric float64
 	if err := json.Unmarshal(raw, &numeric); err == nil {

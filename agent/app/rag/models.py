@@ -7,7 +7,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 MODEL = "BAAI/bge-small-zh-v1.5"
 REVISION = "7999e1d3359715c523056ef9478215996d62a620"
-SPLITTER = "markdown-token-v1"
+LEGACY_SPLITTER = "markdown-token-v1"
+SPLITTER = "markdown-structure-v2"
 DIMENSIONS = 512
 
 

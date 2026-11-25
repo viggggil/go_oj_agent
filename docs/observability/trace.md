@@ -91,6 +91,10 @@ GET /api/v1/admin/observability/judge/traces?window=15m|1h|24h&submission_id=<su
 
 Gateway 通过服务端固定配置 `OBSERVABILITY_TEMPO_URL` 查询 Tempo，并只返回固定服务范围的 Trace 摘要；提交编号会先经 Judge 校验，不接受客户端提供的 Tempo 地址或任意 TraceQL。单条 Trace 使用 `GET /api/v1/admin/observability/traces/{trace_id}` 返回 Span 树和受控属性。`agent_admin` 只能查询 Agent/RAG 服务范围。
 
+监控总览里的判题 Trace 详情始终按 `trace_id` 读取完整 Trace，不依赖 `submission_id` 再次检索。详情按判题阶段展示已观测 Span 和缺失的后续检查点，并在底部直接列出同一 `trace_id` 的全部关联日志；也可以刷新详情以检查尚未完成的异步链路。
+
+Outbox 阶段的成功 Span 表示 RabbitMQ Publisher Confirm 已确认发布。当前发布使用 `mandatory=false`，Confirm 本身不保证消息已路由到目标队列，因此如果后续没有 Worker Span，页面会提示排查队列路由和 Worker 消费者，并允许按 Trace ID 查看日志。超过 60 秒没有后续阶段只作为“疑似等待过久”的诊断提示，不是丢消息或 RabbitMQ 故障的证明；Span 缺失也可能来自处理中、采样或导出不完整。应结合 RabbitMQ 队列/消费者状态和服务日志确认实际原因。
+
 ### 日志关联
 
 日志中心支持使用 Trace ID 查询 Loki：
@@ -115,7 +119,7 @@ Gateway 使用固定 LogQL 模板查询，限制时间窗、服务范围、返�
 - Judge 入口按提交属性搜索，Trace 是否存在仍取决于采样、导出和 Tempo 保留期。
 - 采样、Tempo 保留和 Collector 导出状态由观测栈决定，业务 API 不保证每个请求都有可查 Trace。
 - 默认业务 Compose 不启动观测后端，需要执行 `make observability-up` 才能使用本地 Collector、Tempo、Prometheus、Loki 和 Grafana。
-- Problem Service 和 RAG Worker 当前不在 Alloy 的日志采集 allowlist 中，因此它们可能有 Trace，但不能保证在日志中心按 Trace ID 查到对应日志。
+- Alloy 会采集 Gateway、Judge、Problem、Contest、Judge Worker 和 Agent 的 JSON 日志；日志是否出现仍取决于服务是否在该链路阶段实际写出日志以及 Trace 上下文是否有效。RAG Worker 仍不在 JSON 日志采集范围内。
 - 当前没有 Alertmanager 外发通知，也没有实时 Trace tail、通用 Trace 导出或跨租户 Trace 管理能力。
 
 ## 相关文档

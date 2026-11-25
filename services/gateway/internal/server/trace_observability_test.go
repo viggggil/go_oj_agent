@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,6 +15,48 @@ import (
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 	"google.golang.org/protobuf/proto"
 )
+
+func TestJudgeTraceSearchAcceptsTempoIDsAndOmittedZeroDuration(t *testing.T) {
+	shortID := "966558101eef2757ca3660ab8eec115"
+	fullID := "0" + shortID
+	zeroDurationID := strings.Repeat("b", 32)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/search" {
+			t.Errorf("path=%s", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"traces":[
+			{"traceID":"` + shortID + `","rootServiceName":"judge-service","rootTraceName":"judge.submission.create","startTimeUnixNano":"1794744535362740652","durationMs":1100},
+			{"traceID":"` + fullID + `","startTimeUnixNano":"1794744535362740652","durationMs":1100},
+			{"traceID":"` + zeroDurationID + `","rootServiceName":"judge-worker","startTimeUnixNano":"1794744535362740653"},
+			{"traceID":"0","startTimeUnixNano":"1794744535362740652","durationMs":1},
+			{"traceID":"xyz","startTimeUnixNano":"1794744535362740652","durationMs":1},
+			{"traceID":"` + strings.Repeat("a", 33) + `","startTimeUnixNano":"1794744535362740652","durationMs":1},
+			{"traceID":"` + strings.Repeat("c", 32) + `","startTimeUnixNano":"1794744535362740652","durationMs":-1}
+		]}`))
+	}))
+	defer upstream.Close()
+	t.Setenv("OBSERVABILITY_TEMPO_URL", upstream.URL)
+	auth, err := middleware.NewAuthMiddleware(testConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := NewHTTPServer(testConfig(), auth, service.NewGatewayService(nil, nil))
+	req := httptest.NewRequest(http.MethodGet, judgeTracesPath+"?window=1h", nil)
+	req.Header.Set("Authorization", "Bearer "+testAccessTokenRoles(t, []string{"admin"}))
+	response := httptest.NewRecorder()
+	h.ServeHTTP(response, req)
+	var result traceSearchResponse
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &result) != nil {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
+	}
+	if result.State != "available" || len(result.Traces) != 2 {
+		t.Fatalf("valid Tempo traces were dropped or duplicated: %+v", result)
+	}
+	if result.Traces[0].TraceID != zeroDurationID || result.Traces[0].DurationMS != 0 || result.Traces[1].TraceID != fullID || result.Traces[1].DurationMS != 1100 {
+		t.Fatalf("unexpected IDs, sorting or durations: %+v", result.Traces)
+	}
+}
 
 func avString(value string) *commonpb.AnyValue {
 	return &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: value}}

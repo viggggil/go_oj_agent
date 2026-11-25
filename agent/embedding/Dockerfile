@@ -5,7 +5,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY prepare.py .
 RUN python prepare.py && chmod -R a+rX /models && rm -rf /root/.cache/huggingface
-COPY server.py .
+COPY server.py splitting.py .
 ENV HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
 RUN useradd --uid 10001 --no-create-home embedding
 USER embedding

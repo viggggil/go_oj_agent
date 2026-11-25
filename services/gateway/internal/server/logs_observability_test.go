@@ -90,6 +90,45 @@ func TestLogsEndpointUsesFixedQueryAndProjectsSanitizedFields(t *testing.T) {
 	}
 }
 
+func TestLogsEndpointReturnsEveryEntryAcrossLokiStreams(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"success","data":{"result":[
+			{"stream":{"service_name":"judge-worker","level":"INFO"},"values":[
+				["1790000000000000002","{\"timestamp\":\"2026-10-29T00:00:02Z\",\"level\":\"INFO\",\"service_name\":\"judge-worker\",\"message\":\"worker finished\",\"trace_id\":\"4bf92f3577b34da6a3ce929d0e0e4736\"}"],
+				["1790000000000000001","{\"timestamp\":\"2026-10-29T00:00:01Z\",\"level\":\"INFO\",\"service_name\":\"judge-worker\",\"message\":\"worker started\",\"trace_id\":\"4bf92f3577b34da6a3ce929d0e0e4736\"}"]]},
+			{"stream":{"service_name":"judge-service","level":"WARN"},"values":[
+				["1790000000000000000","{\"level\":\"WARN\",\"message\":\"result delayed\",\"trace_id\":\"4bf92f3577b34da6a3ce929d0e0e4736\"}"]]}]}}`))
+	}))
+	defer upstream.Close()
+	t.Setenv("OBSERVABILITY_LOKI_URL", upstream.URL)
+	auth, err := middleware.NewAuthMiddleware(testConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHTTPServer(testConfig(), auth, service.NewGatewayService(nil, nil))
+	request := httptest.NewRequest(http.MethodGet, observabilityLogsPath+"?trace_id=4bf92f3577b34da6a3ce929d0e0e4736&limit=20", nil)
+	request.Header.Set("Authorization", "Bearer "+testAccessTokenRoles(t, []string{"system_admin"}))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
+	}
+	var result observabilityLogsResponse
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.State != "available" || len(result.Logs) != 3 {
+		t.Fatalf("state=%s logs=%d body=%s", result.State, len(result.Logs), response.Body.String())
+	}
+	if result.Logs[0].Message != "worker finished" || result.Logs[2].Message != "result delayed" {
+		t.Fatalf("logs are not sorted newest first: %+v", result.Logs)
+	}
+	if result.Logs[2].Timestamp.IsZero() {
+		t.Fatal("Loki entry timestamp was not populated from its value timestamp")
+	}
+}
+
 func TestLogsEndpointRejectsInvalidTraceAndRange(t *testing.T) {
 	for _, suffix := range []string{"?trace_id=not-a-trace", "?span_id=00f067aa0ba902b7", "?trace_id=4bf92f3577b34da6a3ce929d0e0e4736&span_id=bad", "?start=2026-10-28T00:00:00Z&end=2026-10-30T00:00:00Z", "?limit=201", "?foo=bar"} {
 		t.Run(suffix, func(t *testing.T) {

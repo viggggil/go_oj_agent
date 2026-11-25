@@ -334,23 +334,34 @@
         aria-label="Trace 详情"
       >
         <button class="link close" type="button" @click="closeTraceDetail">关闭</button>
-        <h2>Trace 详情</h2>
-        <p>
-          <code>{{ selectedTraceId }}</code>
-        </p>
+        <header class="trace-detail-modal-heading">
+          <div>
+            <h2>Trace 详情</h2>
+            <code>{{ selectedTraceId }}</code>
+          </div>
+          <button
+            class="button secondary"
+            type="button"
+            :disabled="traceDetailLoading"
+            @click="refreshTraceDetail"
+          >
+            {{ traceDetailLoading ? '刷新中…' : '刷新链路' }}
+          </button>
+        </header>
         <p v-if="traceDetailError" class="error">{{ traceDetailError }}</p>
         <p v-else-if="traceDetailLoading" class="empty">正在加载 Trace 详情…</p>
         <template v-else-if="traceDetail?.state === 'available'">
           <TraceTimeline
             :detail="traceDetail"
             :selected-span-id="selectedSpanId"
-            @select="selectedSpanId = $event"
+            @select="selectTraceSpan"
           />
           <section class="trace-logs-section">
-            <h3>所选阶段日志</h3>
+            <div class="trace-logs-heading">
+              <h3>链路日志</h3>
+            </div>
             <MonitoringLogs
               :trace-id="selectedTraceId"
-              :span-id="selectedSpanId || undefined"
               :start="traceLogStart"
               :end="traceLogEnd"
               :hide-filters="true"
@@ -486,6 +497,7 @@
     ObservabilityServices,
   } from '../api'
   import { useAuthStore } from '../stores/auth'
+  import { latestJudgeSpanId } from '../components/observability/judgePipelineDiagnosis'
 
   const auth = useAuthStore()
   const isPlatformAdmin = computed(() =>
@@ -513,6 +525,7 @@
   const selectedTraceId = ref('')
   const traceDetail = ref<TraceDetail>()
   const selectedSpanId = ref('')
+  const selectedSpanManually = ref(false)
   const traceDetailLoading = ref(false)
   const traceDetailError = ref('')
   let timer: ReturnType<typeof setInterval> | undefined
@@ -872,24 +885,49 @@
     selectedTraceId.value = traceId
     traceDetail.value = undefined
     selectedSpanId.value = ''
+    selectedSpanManually.value = false
     traceDetailError.value = ''
     traceDetailLoading.value = true
     try {
-      traceDetail.value = (await observabilityApi.trace(traceId)).data
-      selectedSpanId.value =
-        traceDetail.value.spans.find((span) => span.name === 'agent.run')?.span_id ||
-        traceDetail.value.spans[0]?.span_id ||
-        ''
+      await fetchTraceDetail(traceId)
     } catch {
       traceDetailError.value = 'Trace 详情暂不可用，请稍后重试。'
     } finally {
       traceDetailLoading.value = false
     }
   }
+  async function refreshTraceDetail() {
+    if (!selectedTraceId.value || traceDetailLoading.value) return
+    traceDetailLoading.value = true
+    traceDetailError.value = ''
+    try {
+      await fetchTraceDetail(selectedTraceId.value)
+    } catch {
+      traceDetailError.value = 'Trace 详情暂不可用，请稍后重试。'
+    } finally {
+      traceDetailLoading.value = false
+    }
+  }
+  async function fetchTraceDetail(traceId: string) {
+    const previousSelected = selectedSpanManually.value ? selectedSpanId.value : ''
+    const next = (await observabilityApi.trace(traceId)).data
+    traceDetail.value = next
+    selectedSpanId.value =
+      next.spans.find((span) => span.span_id === previousSelected)?.span_id ||
+      latestJudgeSpanId(next.spans) ||
+      next.spans.find((span) => span.name === 'agent.run')?.span_id ||
+      next.spans[0]?.span_id ||
+      ''
+  }
+  function selectTraceSpan(spanId: string) {
+    selectedSpanId.value = spanId
+    selectedSpanManually.value = true
+  }
   function closeTraceDetail() {
     selectedTraceId.value = ''
     traceDetail.value = undefined
     selectedSpanId.value = ''
+    selectedSpanManually.value = false
     traceDetailError.value = ''
   }
   function spanName(value: string) {

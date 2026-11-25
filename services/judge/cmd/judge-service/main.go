@@ -27,6 +27,7 @@ func main() {
 
 	logger := newJSONLogger(os.Stdout)
 	errorLogger := newJSONLogger(os.Stderr)
+	slog.SetDefault(logger)
 	c := config.New(config.WithSource(file.NewSource(*flagconf), env.NewSource("KRATOS")))
 	if err := c.Load(); err != nil {
 		errorLogger.Error("failed to load config", "error", err)
@@ -66,7 +67,7 @@ func main() {
 }
 
 func newJSONLogger(output *os.File) *slog.Logger {
-	return slog.New(slog.NewJSONHandler(output, &slog.HandlerOptions{}))
+	return observability.NewJSONLogger(output, "judge-service")
 }
 
 func newApp(config *conf.Bootstrap, grpcServer *kgrpc.Server, relayServer *server.RelayServer, resultConsumerServer *server.ResultConsumerServer, registrar registry.Registrar) *kratos.App {

@@ -190,10 +190,12 @@
   }
   onMounted(load)
   watch(
-    () => props.spanId,
-    (value) => {
-      filters.span_id = value || ''
-      if (props.traceId) void load()
+    () => [props.traceId, props.spanId, props.start, props.end] as const,
+    ([traceId, spanId]) => {
+      filters.trace_id = traceId || ''
+      filters.span_id = spanId || ''
+      page.value = 1
+      if (filters.trace_id) void load()
     },
   )
   onUnmounted(() => controller?.abort())

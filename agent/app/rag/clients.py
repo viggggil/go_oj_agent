@@ -15,9 +15,25 @@ from urllib3.util import Timeout
 
 from app.core.settings import Settings
 from app.models.configuration import ConfigError
-from app.rag.models import DIMENSIONS, REVISION
+from app.rag.models import DIMENSIONS, REVISION, SPLITTER
 
 COLLECTION = "oj_knowledge_bge_small_zh_v1_5"
+
+
+def chunk_embedding_text(version: dict[str, Any], chunk: dict[str, Any]) -> str:
+    """为向量输入加入稳定的文档/章节上下文，同时保留 payload 原文。"""
+    title = str(version.get("title", "")).strip()[:64]
+    section = str(chunk.get("section", "")).strip()[:96]
+    text = str(chunk["text"])
+    prefix = "\n".join(
+        part
+        for part in (
+            f"文档标题：{title}" if title else "",
+            f"章节：{section}" if section else "",
+        )
+        if part
+    )
+    return f"{prefix}\n{text}" if prefix else text
 
 
 class RagClients:
@@ -98,9 +114,31 @@ class RagClients:
         return vectors
 
     async def split(self, content: str) -> list[dict[str, Any]]:
-        response = await self.call("POST", f"{self.embed_url}/split", {"content": content})
+        response = await self.call(
+            "POST",
+            f"{self.embed_url}/split",
+            {"content": content, "splitter_version": SPLITTER},
+        )
+        if response.get("splitter_version") != SPLITTER:
+            raise ConfigError("AGENT_RAG_DEPENDENCY_UNAVAILABLE", 503)
         chunks = response.get("chunks")
         if not isinstance(chunks, list) or not 1 <= len(chunks) <= 1000:
+            raise ConfigError("AGENT_RAG_DEPENDENCY_UNAVAILABLE", 503)
+        for chunk in chunks:
+            if (
+                not isinstance(chunk, dict)
+                or not isinstance(chunk.get("number"), int)
+                or not isinstance(chunk.get("text"), str)
+                or not isinstance(chunk.get("section"), str)
+                or not isinstance(chunk.get("start"), int)
+                or not isinstance(chunk.get("end"), int)
+                or chunk["start"] < 0
+                or chunk["end"] <= chunk["start"]
+                or chunk["end"] > len(content)
+                or content[chunk["start"] : chunk["end"]] != chunk["text"]
+            ):
+                raise ConfigError("AGENT_RAG_DEPENDENCY_UNAVAILABLE", 503)
+        if [chunk["number"] for chunk in chunks] != list(range(len(chunks))):
             raise ConfigError("AGENT_RAG_DEPENDENCY_UNAVAILABLE", 503)
         return chunks
 
@@ -128,7 +166,7 @@ class RagClients:
             )
 
     async def upsert(self, version: dict[str, Any], chunks: list[dict[str, Any]]) -> None:
-        vectors = await self.embed([str(chunk["text"]) for chunk in chunks])
+        vectors = await self.embed([chunk_embedding_text(version, chunk) for chunk in chunks])
         points = [
             {
                 "id": str(uuid5(NAMESPACE_URL, f"oj-rag:{version['id']}:{chunk['number']}")),
@@ -139,8 +177,12 @@ class RagClients:
                     "version_id": version["id"],
                     "title": version["title"],
                     "problem_id": version["problem_id"],
-                }
-                | chunk,
+                    "number": chunk["number"],
+                    "text": chunk["text"],
+                    "section": chunk["section"],
+                    "start": chunk["start"],
+                    "end": chunk["end"],
+                },
             }
             for chunk, vector in zip(chunks, vectors, strict=True)
         ]

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -189,7 +190,30 @@ func serveObservabilityLogs(ctx context.Context, httpCtx khttp.Context) error {
 				continue
 			}
 			var entry observabilityLogEntry
-			if err := json.Unmarshal([]byte(value[1]), &entry); err != nil || !allowedLogServices[entry.Service] || entry.Message == "" {
+			if err := json.Unmarshal([]byte(value[1]), &entry); err != nil {
+				continue
+			}
+			// Loki groups entries by stream. The JSON line is the source of
+			// truth, but use stable stream metadata for fields that older
+			// producers may not have included in the line itself.
+			if entry.Service == "" {
+				entry.Service = stream.Stream["service_name"]
+			}
+			if entry.Level == "" {
+				entry.Level = stream.Stream["level"]
+			}
+			if entry.TraceID == "" {
+				entry.TraceID = stream.Stream["trace_id"]
+			}
+			if entry.SpanID == "" {
+				entry.SpanID = stream.Stream["span_id"]
+			}
+			if entry.Timestamp.IsZero() {
+				if nanos, parseErr := strconv.ParseInt(value[0], 10, 64); parseErr == nil {
+					entry.Timestamp = time.Unix(0, nanos).UTC()
+				}
+			}
+			if !allowedLogServices[entry.Service] || entry.Message == "" {
 				continue
 			}
 			if entry.Level != "DEBUG" && entry.Level != "INFO" && entry.Level != "WARN" && entry.Level != "ERROR" {
@@ -209,6 +233,15 @@ func serveObservabilityLogs(ctx context.Context, httpCtx khttp.Context) error {
 				response.Logs = append(response.Logs, entry)
 			}
 		}
+	}
+	// Loki returns one result per label stream, so entries from different
+	// services/metadata streams are not globally ordered. Flatten and sort the
+	// result before returning it so the UI shows the complete trace timeline.
+	sort.SliceStable(response.Logs, func(i, j int) bool {
+		return response.Logs[i].Timestamp.After(response.Logs[j].Timestamp)
+	})
+	if len(response.Logs) > limit {
+		response.Logs = response.Logs[:limit]
 	}
 	if len(response.Logs) > 0 {
 		response.State = "available"

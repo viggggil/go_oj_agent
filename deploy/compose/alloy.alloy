@@ -7,7 +7,7 @@ discovery.relabel "oj_services" {
 
   rule {
     source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
-    regex         = "(gateway-service|judge-service|judge-worker|contest-service|agent-service)"
+    regex         = "(gateway-service|judge-service|judge-worker|contest-service|problem-service|agent-service)"
     action        = "keep"
   }
   rule {

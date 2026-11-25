@@ -62,6 +62,11 @@
         }}
       </p>
     </div>
+    <JudgePipelineDiagnosis
+      v-if="detail.scope === 'system'"
+      :spans="detail.spans"
+      @select="$emit('select', $event)"
+    />
     <div class="trace-tree-roots">
       <TraceSpanNode
         v-for="node in tree"
@@ -79,6 +84,7 @@
   import { computed } from 'vue'
   import type { TraceDetail, TraceSpan } from '../../api'
   import TraceSpanNode, { type TraceSpanTreeNode } from './TraceSpanNode.vue'
+  import JudgePipelineDiagnosis from './JudgePipelineDiagnosis.vue'
 
   const props = defineProps<{ detail: TraceDetail; selectedSpanId: string }>()
   defineEmits<{ select: [spanId: string] }>()
