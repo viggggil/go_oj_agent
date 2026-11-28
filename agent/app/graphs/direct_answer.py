@@ -9,7 +9,7 @@ from typing import Any, Protocol
 
 from pydantic import SecretStr
 
-from app.answer_policy import ALGORITHM_SKILL, PUBLIC_ANSWER_PROMPT
+from app.answer_policy import ALGORITHM_SKILL, ANSWER_EFFICIENCY_RULE, PUBLIC_ANSWER_PROMPT
 from app.clients.model import ResponsesClient
 from app.models.configuration import ConfigError, ModelProfileConfig, ProviderConfig, RuntimeBudget
 from app.models.provider import ModelAttempt, ModelFailure, ModelResponse, ModelSummary
@@ -111,6 +111,8 @@ class DirectAnswer:
                 instructions += "\n\n" + PUBLIC_ANSWER_PROMPT
             if ALGORITHM_SKILL not in instructions:
                 instructions += "\n\n" + ALGORITHM_SKILL
+            if ANSWER_EFFICIENCY_RULE not in instructions:
+                instructions += "\n\n" + ANSWER_EFFICIENCY_RULE
         # 任意 Byte-level tokenizer 的保守输入上界；不承诺精确 Token。
         input_estimate = (
             len(instructions.encode()) + len(state.user_message.encode()) + 128 + tool_bytes

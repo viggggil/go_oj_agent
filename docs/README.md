@@ -36,6 +36,7 @@
 
 ## 测试结果
 
+- [回答效率提示词评测对比（2026-11-27）](agent/answer-efficiency-eval-comparison-2026-11-27.md)，包含同题 Token、语义评分与最小反例核验的脱敏 JSON。
 - [Prompt、Skill 与运行时评测对比（2026-11-14）](agent/prompt-skill-eval-comparison-2026-11-14.md)，包含脱敏逐题 JSON。
 - [云端压力测试报告（2026-11-01）](reports/cloud-load-test-2026-11-01/REPORT.md)，包含原始 JSON 数据。
 

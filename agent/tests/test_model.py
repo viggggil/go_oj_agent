@@ -93,6 +93,31 @@ class Credentials:
         return SecretStr("private-api-key")
 
 
+@pytest.mark.parametrize("already_present", [False, True])
+async def test_efficiency_rule_does_not_duplicate_existing_public_prompt(
+    already_present: bool,
+) -> None:
+    from app.answer_policy import ALGORITHM_SKILL, ANSWER_EFFICIENCY_RULE, PUBLIC_ANSWER_PROMPT
+    from app.graphs.direct_answer import DirectAnswer
+
+    value = configured()
+    value.config_snapshot["prompt_text"] = PUBLIC_ANSWER_PROMPT
+    if already_present:
+        value.config_snapshot["prompt_text"] += "\n\n" + ANSWER_EFFICIENCY_RULE
+    client = client_for(lambda _: pytest.fail("Preparing instructions must not call the provider"))
+    try:
+        answerer = DirectAnswer(client, Credentials())
+        instructions = answerer.prepare(value).instructions
+        assert instructions.count(PUBLIC_ANSWER_PROMPT) == 1
+        assert instructions.count(ANSWER_EFFICIENCY_RULE) == 1
+        assert ALGORITHM_SKILL in instructions
+        value.agent_key = "eval_reviewer"
+        value.config_snapshot["prompt_text"] = "只输出评审 JSON"
+        assert ANSWER_EFFICIENCY_RULE not in answerer.prepare(value).instructions
+    finally:
+        await client.close()
+
+
 async def test_model_progress_is_separated_from_streamed_and_persisted_answer() -> None:
     wire = "<progress>已明确需要解释状态转移和边界。</progress>最终回答。"
     client = client_for(
