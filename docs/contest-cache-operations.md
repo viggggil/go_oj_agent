@@ -92,7 +92,7 @@ Docker runner 使用独立 project 和测试卷、随机端口；测试创建/�
 | 构建期间更新、排序并列/ID 2 与 10、空榜分页、部分 key/全丢失 | `leaderboard_rebuild_integration_test.go`、generation/Redis 测试 |
 | 真实 socket 断开、成绩继续入库、连接恢复后 SQL 重建 | `leaderboard_failure_integration_test.go`（MySQL + 独立 miniredis）；真实 Redis Lua 另有集成覆盖 |
 | 归档权限、命中不读 SQL、回源合并/取消 | biz leaderboard access 测试、`leaderboard_cache_test.go` |
-| 100 用户/10 题的混合读写负载、分页逐项 SQL 对比、丢失后恢复 | `leaderboard_load_integration_test.go` |
+| 1000 用户/10 题的同负载 MySQL 与 Redis 查询对照、分页逐项 SQL 对比、丢失后恢复 | `leaderboard_load_integration_test.go` |
 
 运行独立负载测试（地址指向专用测试依赖，不能指向生产实例）：
 
@@ -103,6 +103,6 @@ CONTEST_TEST_REDIS_ADDR='127.0.0.1:6379' \
   -run TestLeaderboardLoadAndRecoveryProfile
 ```
 
-测试日志记录 OS/架构、CPU 线程数、参赛人数、题目数、写入速率、刷新 QPS、命中率、SQL 回源、P95/P99、relay 时间、重建与缓存丢失后的恢复耗时。样本为 100 用户、10 题、page_size=20、8 个读 worker 共 400 次请求、4 个写 worker 共 20 个结果。SQL 基线是 100 次单线程 Repository 查询；Redis 样本为混合并发，不能把两者 QPS 比值当成固定加速倍数。它衡量 Repository 路径，尚不包含 Gateway、认证、公网延迟和生产规模容量。
+测试日志记录 OS/架构、CPU 线程数、参赛人数、题目数、写入速率、刷新 QPS、命中率、SQL 回源、P50/P95/P99、relay 时间、重建与缓存丢失后的恢复耗时。实验 A 使用 1000 用户、10 题、page_size=20、8 个读 worker，每轮每条路径 400 次请求并连续运行 3 轮。MySQL 与 Redis 使用相同并发模型和请求参数，日志逐轮输出 QPS、P50/P95/P99，汇总日志用于计算 P95 降低比例。后续混合窗口仍包含 4 个写 worker 共 20 个结果，用于验证投影更新和恢复。它衡量 Repository 路径，尚不包含 Gateway、认证、公网延迟和生产规模容量。
 
 2026-10-05 的完整集成本地实验（Linux amd64、Ryzen 7 8845H、16 线程、Docker MySQL 8.4/Redis 7.4）：热读约 1124 QPS、命中率 100%、回源 0、P95 9.70 ms/P99 16.99 ms；SQL 单线程约 19.2 QPS、P95 60.11 ms/P99 70.05 ms；混合窗口结果写入约 56.2 条/秒，relay 处理 20 个事件约 436 ms；初次重建约 131 ms，key 全丢失后的 SQL 重建约 132 ms。生产性能目标需要在实际参赛人数、题目数和刷新负载下再次测量，本实验只提供可重复的基线与正确性验收。

@@ -15,7 +15,16 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// 可重复的小规模并发负载；日志输出 QPS、P95/P99、命中率及数据库回源。
+const (
+	leaderboardLoadParticipants = 1000
+	leaderboardLoadProblems     = 10
+	leaderboardLoadPageSize     = 20
+	leaderboardLoadWorkers      = 8
+	leaderboardLoadRequests     = 50
+	leaderboardLoadRounds       = 3
+)
+
+// 可重复的千人并发负载；日志输出同负载下 MySQL 与 Redis 的 QPS、P95/P99、命中率及回源。
 // 不把本机结果当成生产容量目标，CI 只要求正确性和最终收敛。
 func TestLeaderboardLoadAndRecoveryProfile(t *testing.T) {
 	address := os.Getenv("CONTEST_TEST_REDIS_ADDR")
@@ -32,7 +41,7 @@ func TestLeaderboardLoadAndRecoveryProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	id, _ := result.LastInsertId()
-	for p := int64(1); p <= 10; p++ {
+	for p := int64(1); p <= leaderboardLoadProblems; p++ {
 		if _, err := db.Exec(`INSERT INTO contest_problems VALUES (?,?,?,100)`, id, p, p); err != nil {
 			t.Fatal(err)
 		}
@@ -42,11 +51,11 @@ func TestLeaderboardLoadAndRecoveryProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	for user := int64(1); user <= 100; user++ {
+	for user := int64(1); user <= leaderboardLoadParticipants; user++ {
 		if _, err := tx.Exec(`INSERT INTO contest_participants VALUES (?,?,?)`, id, user, start); err != nil {
 			t.Fatal(err)
 		}
-		for p := int64(1); p <= 10; p++ {
+		for p := int64(1); p <= leaderboardLoadProblems; p++ {
 			solved := p <= user%5
 			var accepted any
 			penalty := int64(0)
@@ -77,34 +86,33 @@ func TestLeaderboardLoadAndRecoveryProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	rebuildDuration := time.Since(rebuildStarted)
-	sqlTimes := make([]time.Duration, 0, 100)
-	sqlStarted := time.Now()
-	for range 100 {
-		at := time.Now()
-		if _, _, err := repo.Leaderboard(ctx, id, 1, 20); err != nil {
-			t.Fatal(err)
-		}
-		sqlTimes = append(sqlTimes, time.Since(at))
-	}
-	sqlDuration := time.Since(sqlStarted)
+
+	// A 的对照组和实验组使用完全相同的并发模型、请求数量和分页参数。
+	sqlTimes, sqlDuration := runConcurrentLeaderboardReads(t, "mysql", leaderboardLoadWorkers, leaderboardLoadRequests, func() error {
+		_, _, err := repo.Leaderboard(ctx, id, 1, leaderboardLoadPageSize)
+		return err
+	})
 	before := CacheMetricsSnapshot()
+	cacheTimes, cacheDuration := runConcurrentLeaderboardReads(t, "redis", leaderboardLoadWorkers, leaderboardLoadRequests, func() error {
+		_, total, err := repo.CachedLeaderboard(ctx, contest, 1, leaderboardLoadPageSize)
+		if err == nil && total != leaderboardLoadParticipants {
+			return fmt.Errorf("cache read total=%d, want %d", total, leaderboardLoadParticipants)
+		}
+		return err
+	})
+	after := CacheMetricsSnapshot()
+
+	// 后续混合读写负载仍用于验证投影更新路径，不计入 A 的查询对照数据。
 	var wg sync.WaitGroup
-	var mu sync.Mutex
-	cacheTimes := make([]time.Duration, 0, 400)
 	errs := make(chan error, 12)
-	cacheStarted := time.Now()
 	for range 8 {
 		wg.Go(func() {
 			for range 50 {
-				at := time.Now()
-				_, total, err := repo.CachedLeaderboard(ctx, contest, 1, 20)
-				if err != nil || total != 100 {
+				_, total, err := repo.CachedLeaderboard(ctx, contest, 1, leaderboardLoadPageSize)
+				if err != nil || total != leaderboardLoadParticipants {
 					errs <- fmt.Errorf("cache read total=%d: %w", total, err)
 					return
 				}
-				mu.Lock()
-				cacheTimes = append(cacheTimes, time.Since(at))
-				mu.Unlock()
 			}
 		})
 	}
@@ -125,7 +133,6 @@ func TestLeaderboardLoadAndRecoveryProfile(t *testing.T) {
 	for err := range errs {
 		t.Fatal(err)
 	}
-	cacheDuration := time.Since(cacheStarted)
 	relayStarted := time.Now()
 	relay := &biz.CacheRelay{Repository: repo, Sink: cache, Observe: RecordCacheRelayOutcome}
 	for range 25 {
@@ -165,12 +172,12 @@ func TestLeaderboardLoadAndRecoveryProfile(t *testing.T) {
 	}
 	assertSame := func() {
 		t.Helper()
-		for page := int32(1); page <= 5; page++ {
-			sqlRows, sqlTotal, err := repo.Leaderboard(ctx, id, page, 20)
+		for page := int32(1); page <= (leaderboardLoadParticipants+leaderboardLoadPageSize-1)/leaderboardLoadPageSize; page++ {
+			sqlRows, sqlTotal, err := repo.Leaderboard(ctx, id, page, leaderboardLoadPageSize)
 			if err != nil {
 				t.Fatal(err)
 			}
-			cached, cachedTotal, err := cache.Read(ctx, contest, page, 20)
+			cached, cachedTotal, err := cache.Read(ctx, contest, page, leaderboardLoadPageSize)
 			if err != nil || sqlTotal != cachedTotal || len(sqlRows) != len(cached) {
 				t.Fatalf("page=%d total=%d/%d err=%v", page, sqlTotal, cachedTotal, err)
 			}
@@ -182,7 +189,6 @@ func TestLeaderboardLoadAndRecoveryProfile(t *testing.T) {
 		}
 	}
 	assertSame()
-	after := CacheMetricsSnapshot()
 	// 清掉本测试 namespace 的榜单，完全从 SQL 重建，不依赖 applied Outbox。
 	keys, err := cache.client.Keys(ctx, cache.namespace+":*").Result()
 	if err != nil {
@@ -197,11 +203,47 @@ func TestLeaderboardLoadAndRecoveryProfile(t *testing.T) {
 	}
 	recovery := time.Since(recoverStarted)
 	assertSame()
-	percentile := func(samples []time.Duration, p int) time.Duration {
-		sort.Slice(samples, func(i, j int) bool { return samples[i] < samples[j] })
-		return samples[(len(samples)-1)*p/100]
-	}
 	hits := after["cache_hits"] - before["cache_hits"]
 	misses := after["cache_misses"] - before["cache_misses"]
-	t.Logf("env=%s/%s cpu=%d participants=100 problems=10 page=20 writers=4 events=20 readers=8 requests=400 cache_QPS=%.1f hit_rate=%.3f SQL_fallbacks=%d cache_P95=%s cache_P99=%s SQL_QPS=%.1f SQL_P95=%s SQL_P99=%s result_writes_per_sec=%.1f relay_20_events=%s rebuild=%s loss_recovery=%s", runtime.GOOS, runtime.GOARCH, runtime.NumCPU(), 400/cacheDuration.Seconds(), float64(hits)/float64(hits+misses), after["sql_fallbacks"]-before["sql_fallbacks"], percentile(cacheTimes, 95), percentile(cacheTimes, 99), 100/sqlDuration.Seconds(), percentile(sqlTimes, 95), percentile(sqlTimes, 99), 20/cacheDuration.Seconds(), relayDuration, rebuildDuration, recovery)
+	sqlP95, cacheP95 := percentile(sqlTimes, 95), percentile(cacheTimes, 95)
+	p95Reduction := 0.0
+	if sqlP95 > 0 {
+		p95Reduction = float64(sqlP95-cacheP95) / float64(sqlP95) * 100
+	}
+	t.Logf("env=%s/%s cpu=%d participants=%d problems=%d page=%d workers=%d requests_per_worker=%d rounds=%d cache_QPS=%.1f hit_rate=%.3f SQL_fallbacks=%d cache_P95=%s cache_P99=%s SQL_QPS=%.1f SQL_P95=%s SQL_P99=%s P95_reduction=%.1f%% result_writes_per_sec=%.1f relay_20_events=%s rebuild=%s loss_recovery=%s", runtime.GOOS, runtime.GOARCH, runtime.NumCPU(), leaderboardLoadParticipants, leaderboardLoadProblems, leaderboardLoadPageSize, leaderboardLoadWorkers, leaderboardLoadRequests, leaderboardLoadRounds, float64(len(cacheTimes))/cacheDuration.Seconds(), float64(hits)/float64(hits+misses), after["sql_fallbacks"]-before["sql_fallbacks"], cacheP95, percentile(cacheTimes, 99), float64(len(sqlTimes))/sqlDuration.Seconds(), sqlP95, percentile(sqlTimes, 99), p95Reduction, 20/cacheDuration.Seconds(), relayDuration, rebuildDuration, recovery)
+}
+
+func runConcurrentLeaderboardReads(t *testing.T, label string, workers, requests int, read func() error) ([]time.Duration, time.Duration) {
+	t.Helper()
+	times := make([]time.Duration, 0, workers*requests*leaderboardLoadRounds)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	started := time.Now()
+	for round := 0; round < leaderboardLoadRounds; round++ {
+		roundStarted := time.Now()
+		roundTimes := make([]time.Duration, 0, workers*requests)
+		for range workers {
+			wg.Go(func() {
+				for range requests {
+					at := time.Now()
+					if err := read(); err != nil {
+						t.Errorf("leaderboard read failed: %v", err)
+						return
+					}
+					mu.Lock()
+					times = append(times, time.Since(at))
+					roundTimes = append(roundTimes, time.Since(at))
+					mu.Unlock()
+				}
+			})
+		}
+		wg.Wait()
+		t.Logf("experiment=A path=%s round=%d requests=%d qps=%.1f P50=%s P95=%s P99=%s", label, round+1, len(roundTimes), float64(len(roundTimes))/time.Since(roundStarted).Seconds(), percentile(roundTimes, 50), percentile(roundTimes, 95), percentile(roundTimes, 99))
+	}
+	return times, time.Since(started)
+}
+
+func percentile(samples []time.Duration, p int) time.Duration {
+	sort.Slice(samples, func(i, j int) bool { return samples[i] < samples[j] })
+	return samples[(len(samples)-1)*p/100]
 }
