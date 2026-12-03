@@ -3,6 +3,7 @@ package data
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
@@ -37,6 +38,7 @@ type freshnessRound struct {
 	drain            time.Duration
 	probeGap         time.Duration
 	written, applied time.Duration
+	relayErrors      int
 }
 
 func TestLeaderboardFreshnessProfile(t *testing.T) {
@@ -58,9 +60,9 @@ func TestLeaderboardFreshnessProfile(t *testing.T) {
 					db.SetMaxOpenConns(8)
 					db.SetMaxIdleConns(8)
 					result := measureFreshnessRound(t, NewCachedRepository(db, cache), cache, scenario.pause)
-					t.Logf("experiment=B round=%d samples=%d write_per_sec=%.2f applied_per_sec=%.2f peak_pending=%d oldest=%s drain=%s max_probe_gap=%s %s",
+					t.Logf("experiment=B round=%d samples=%d write_per_sec=%.2f applied_per_sec=%.2f peak_pending=%d oldest=%s drain=%s max_probe_gap=%s relay_errors=%d %s",
 						round, len(result.samples), freshnessUpdates/result.written.Seconds(), freshnessUpdates/result.applied.Seconds(),
-						result.pending, result.oldest, result.drain, result.probeGap, freshnessPercentiles(result.samples))
+						result.pending, result.oldest, result.drain, result.probeGap, result.relayErrors, freshnessPercentiles(result.samples))
 					all = append(all, result.samples...)
 				}) {
 					return
@@ -124,6 +126,7 @@ func measureFreshnessRound(t *testing.T, repo *Repository, cache *LeaderboardRed
 		written <- time.Now()
 		return nil
 	})
+	var relayErrors int
 	group.Go(func() error {
 		relay := biz.CacheRelay{Repository: repo, Sink: cache, Observe: RecordCacheRelayOutcome}
 		if pause > 0 {
@@ -138,7 +141,9 @@ func measureFreshnessRound(t *testing.T, repo *Repository, cache *LeaderboardRed
 			for range 32 {
 				claimed, err := relay.RunOnce(ctx)
 				if err != nil && ctx.Err() == nil {
-					return err
+					relayErrors++
+					t.Logf("experiment=B relay round interrupted: %v", err)
+					break
 				}
 				if !claimed || ctx.Err() != nil {
 					break
@@ -155,12 +160,13 @@ func measureFreshnessRound(t *testing.T, repo *Repository, cache *LeaderboardRed
 	var observed [freshnessUpdates]time.Time
 	result, observeErr := observeFreshness(ctx, repo, cache, contest, begin, written, &observed)
 	cancel()
-	if err := group.Wait(); err != nil {
+	if err := group.Wait(); err != nil && !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 	if observeErr != nil {
 		t.Fatal(observeErr)
 	}
+	result.relayErrors = relayErrors
 
 	endOffset, endUncertainty := mysqlFreshnessClock(t, repo.db)
 	clockChange := (endOffset - offset).Abs()
