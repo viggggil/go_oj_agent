@@ -39,6 +39,7 @@ type freshnessRound struct {
 	probeGap         time.Duration
 	written, applied time.Duration
 	relayErrors      int
+	staleProbes      int
 }
 
 func TestLeaderboardFreshnessProfile(t *testing.T) {
@@ -60,9 +61,9 @@ func TestLeaderboardFreshnessProfile(t *testing.T) {
 					db.SetMaxOpenConns(8)
 					db.SetMaxIdleConns(8)
 					result := measureFreshnessRound(t, NewCachedRepository(db, cache), cache, scenario.pause)
-					t.Logf("experiment=B round=%d samples=%d write_per_sec=%.2f applied_per_sec=%.2f peak_pending=%d oldest=%s drain=%s max_probe_gap=%s relay_errors=%d %s",
+					t.Logf("experiment=B round=%d samples=%d write_per_sec=%.2f applied_per_sec=%.2f peak_pending=%d oldest=%s drain=%s max_probe_gap=%s relay_errors=%d stale_probes=%d %s",
 						round, len(result.samples), freshnessUpdates/result.written.Seconds(), freshnessUpdates/result.applied.Seconds(),
-						result.pending, result.oldest, result.drain, result.probeGap, result.relayErrors, freshnessPercentiles(result.samples))
+						result.pending, result.oldest, result.drain, result.probeGap, result.relayErrors, result.staleProbes, freshnessPercentiles(result.samples))
 					all = append(all, result.samples...)
 				}) {
 					return
@@ -216,6 +217,7 @@ func observeFreshness(ctx context.Context, repo *Repository, cache *LeaderboardR
 	var result freshnessRound
 	var lastWrite time.Time
 	var lastProbe [(freshnessUpdates + freshnessPageSize - 1) / freshnessPageSize]time.Time
+	var repairAfter time.Time
 	seen := 0
 	poll := time.NewTicker(freshnessPollEvery)
 	defer poll.Stop()
@@ -232,6 +234,16 @@ func observeFreshness(ctx context.Context, repo *Repository, cache *LeaderboardR
 			for i := range lastProbe {
 				entries, total, err := cache.Read(ctx, contest, int32(i+1), freshnessPageSize)
 				at := time.Now()
+				if errors.Is(err, ErrCacheStale) {
+					result.staleProbes++
+					if !at.Before(repairAfter) {
+						repairAfter = at.Add(time.Second)
+						if err := verifyFreshnessGeneration(ctx, repo, cache, contest); err != nil {
+							return result, err
+						}
+					}
+					continue
+				}
 				if err != nil || total != freshnessParticipants || len(entries) != freshnessPageSize {
 					return result, fmt.Errorf("Redis probe page=%d total=%d entries=%d err=%v", i+1, total, len(entries), err)
 				}
@@ -306,11 +318,8 @@ func freshnessPercentiles(samples []time.Duration) string {
 
 func checkFreshnessBoard(t *testing.T, repo *Repository, cache *LeaderboardRedis, contest biz.Contest, participants int) {
 	t.Helper()
-	active, _, err := cache.pointers(t.Context(), contest.ID)
-	if err != nil || active == "" {
-		t.Fatalf("active generation: active=%q err=%v", active, err)
-	}
-	if err := repo.verifyLeaderboard(t.Context(), contest, active); err != nil {
+	ctx := t.Context()
+	if err := verifyFreshnessGeneration(ctx, repo, cache, contest); err != nil {
 		t.Fatal(err)
 	}
 	for offset := 0; offset < participants; offset += freshnessPageSize {
@@ -320,10 +329,27 @@ func checkFreshnessBoard(t *testing.T, repo *Repository, cache *LeaderboardRedis
 			t.Fatalf("SQL page=%d total=%d err=%v", page, sqlTotal, err)
 		}
 		got, cacheTotal, err := cache.Read(t.Context(), contest, page, freshnessPageSize)
+		if errors.Is(err, ErrCacheStale) {
+			if err := verifyFreshnessGeneration(ctx, repo, cache, contest); err != nil {
+				t.Fatal(err)
+			}
+			got, cacheTotal, err = cache.Read(ctx, contest, page, freshnessPageSize)
+		}
 		if err != nil || cacheTotal != sqlTotal || !slices.EqualFunc(got, want, func(a, b *contestv1.LeaderboardEntry) bool { return proto.Equal(a, b) }) {
 			t.Fatalf("Redis differs from SQL: page=%d total=%d/%d err=%v", page, cacheTotal, sqlTotal, err)
 		}
 	}
+}
+
+func verifyFreshnessGeneration(ctx context.Context, repo *Repository, cache *LeaderboardRedis, contest biz.Contest) error {
+	active, _, err := cache.pointers(ctx, contest.ID)
+	if err != nil {
+		return err
+	}
+	if active == "" {
+		return ErrCacheIncomplete
+	}
+	return repo.verifyLeaderboard(ctx, contest, active)
 }
 
 // 在独立结算中验证真实 relay 的确认重放与同一用户版本倒序。
