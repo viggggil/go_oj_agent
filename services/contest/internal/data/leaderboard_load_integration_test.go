@@ -1,6 +1,7 @@
 package data
 
 import (
+	"database/sql"
 	"fmt"
 	"os"
 	"runtime"
@@ -26,48 +27,7 @@ func TestLeaderboardLoadAndRecoveryProfile(t *testing.T) {
 	cache := testRedisCache(t, address)
 	repo := NewCachedRepository(db, cache)
 	ctx := t.Context()
-	start := time.Now().UTC().Truncate(time.Millisecond).Add(-time.Hour)
-	result, err := db.Exec(`INSERT INTO contests(title,status,start_at,end_at,created_by,created_at,updated_at) VALUES ('load','draft',?,?,9,?,?)`, start, start.Add(2*time.Hour), start, start)
-	if err != nil {
-		t.Fatal(err)
-	}
-	id, _ := result.LastInsertId()
-	for p := int64(1); p <= 10; p++ {
-		if _, err := db.Exec(`INSERT INTO contest_problems VALUES (?,?,?,100)`, id, p, p); err != nil {
-			t.Fatal(err)
-		}
-	}
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback()
-	for user := int64(1); user <= 100; user++ {
-		if _, err := tx.Exec(`INSERT INTO contest_participants VALUES (?,?,?)`, id, user, start); err != nil {
-			t.Fatal(err)
-		}
-		for p := int64(1); p <= 10; p++ {
-			solved := p <= user%5
-			var accepted any
-			penalty := int64(0)
-			if solved {
-				accepted = start.Add(600 * time.Second)
-				penalty = 600
-				if _, err := tx.Exec(`INSERT INTO contest_submission_results VALUES (?,?,?,?,'AC',?,?,FALSE,UTC_TIMESTAMP(6))`, user*100+p, id, user, p, accepted, start.Add(601*time.Second)); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if _, err := tx.Exec(`INSERT INTO contest_problem_results (contest_id,user_id,problem_id,solved,wrong_attempts,accepted_at,penalty_seconds,updated_at) VALUES (?,?,?,?,0,?,?,UTC_TIMESTAMP(6))`, id, user, p, solved, accepted, penalty); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	if _, err := tx.Exec(`INSERT INTO contest_user_results SELECT contest_id,user_id,SUM(solved),SUM(penalty_seconds),1,UTC_TIMESTAMP(6) FROM contest_problem_results WHERE contest_id=? GROUP BY contest_id,user_id`, id); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	id, start := seedLeaderboardLoad(t, db, 100, 10)
 	contest, err := repo.Get(ctx, id)
 	if err != nil {
 		t.Fatal(err)
@@ -204,4 +164,55 @@ func TestLeaderboardLoadAndRecoveryProfile(t *testing.T) {
 	hits := after["cache_hits"] - before["cache_hits"]
 	misses := after["cache_misses"] - before["cache_misses"]
 	t.Logf("env=%s/%s cpu=%d participants=100 problems=10 page=20 writers=4 events=20 readers=8 requests=400 cache_QPS=%.1f hit_rate=%.3f SQL_fallbacks=%d cache_P95=%s cache_P99=%s SQL_QPS=%.1f SQL_P95=%s SQL_P99=%s result_writes_per_sec=%.1f relay_20_events=%s rebuild=%s loss_recovery=%s", runtime.GOOS, runtime.GOARCH, runtime.NumCPU(), 400/cacheDuration.Seconds(), float64(hits)/float64(hits+misses), after["sql_fallbacks"]-before["sql_fallbacks"], percentile(cacheTimes, 95), percentile(cacheTimes, 99), 100/sqlDuration.Seconds(), percentile(sqlTimes, 95), percentile(sqlTimes, 99), 20/cacheDuration.Seconds(), relayDuration, rebuildDuration, recovery)
+}
+
+func seedLeaderboardLoad(t *testing.T, db *sql.DB, participants, problems int64) (int64, time.Time) {
+	t.Helper()
+	ctx := t.Context()
+	start := time.Now().UTC().Truncate(time.Millisecond).Add(-time.Hour)
+	result, err := db.Exec(`INSERT INTO contests(title,status,start_at,end_at,created_by,created_at,updated_at) VALUES ('load','draft',?,?,9,?,?)`, start, start.Add(2*time.Hour), start, start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := result.LastInsertId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for p := int64(1); p <= problems; p++ {
+		if _, err := db.Exec(`INSERT INTO contest_problems VALUES (?,?,?,100)`, id, p, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	for user := int64(1); user <= participants; user++ {
+		if _, err := tx.Exec(`INSERT INTO contest_participants VALUES (?,?,?)`, id, user, start); err != nil {
+			t.Fatal(err)
+		}
+		for p := int64(1); p <= problems; p++ {
+			solved := p <= user%5
+			var accepted any
+			penalty := int64(0)
+			if solved {
+				accepted = start.Add(600 * time.Second)
+				penalty = 600
+				if _, err := tx.Exec(`INSERT INTO contest_submission_results VALUES (?,?,?,?,'AC',?,?,FALSE,UTC_TIMESTAMP(6))`, user*100+p, id, user, p, accepted, start.Add(601*time.Second)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := tx.Exec(`INSERT INTO contest_problem_results (contest_id,user_id,problem_id,solved,wrong_attempts,accepted_at,penalty_seconds,updated_at) VALUES (?,?,?,?,0,?,?,UTC_TIMESTAMP(6))`, id, user, p, solved, accepted, penalty); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err := tx.Exec(`INSERT INTO contest_user_results SELECT contest_id,user_id,SUM(solved),SUM(penalty_seconds),1,UTC_TIMESTAMP(6) FROM contest_problem_results WHERE contest_id=? GROUP BY contest_id,user_id`, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	return id, start
 }

@@ -93,6 +93,7 @@ Docker runner 使用独立 project 和测试卷、随机端口；测试创建/�
 | 真实 socket 断开、成绩继续入库、连接恢复后 SQL 重建 | `leaderboard_failure_integration_test.go`（MySQL + 独立 miniredis）；真实 Redis Lua 另有集成覆盖 |
 | 归档权限、命中不读 SQL、回源合并/取消 | biz leaderboard access 测试、`leaderboard_cache_test.go` |
 | 100 用户/10 题的混合读写负载、分页逐项 SQL 对比、丢失后恢复 | `leaderboard_load_integration_test.go` |
+| 1000 用户/10 题的 MySQL 与 Redis 查询对照、冷读回源、逐页结果一致性 | `leaderboard_query_integration_test.go` |
 
 运行独立负载测试（地址指向专用测试依赖，不能指向生产实例）：
 
@@ -106,3 +107,38 @@ CONTEST_TEST_REDIS_ADDR='127.0.0.1:6379' \
 测试日志记录 OS/架构、CPU 线程数、参赛人数、题目数、写入速率、刷新 QPS、命中率、SQL 回源、P95/P99、relay 时间、重建与缓存丢失后的恢复耗时。样本为 100 用户、10 题、page_size=20、8 个读 worker 共 400 次请求、4 个写 worker 共 20 个结果。SQL 基线是 100 次单线程 Repository 查询；Redis 样本为混合并发，不能把两者 QPS 比值当成固定加速倍数。它衡量 Repository 路径，尚不包含 Gateway、认证、公网延迟和生产规模容量。
 
 2026-10-05 的完整集成本地实验（Linux amd64、Ryzen 7 8845H、16 线程、Docker MySQL 8.4/Redis 7.4）：热读约 1124 QPS、命中率 100%、回源 0、P95 9.70 ms/P99 16.99 ms；SQL 单线程约 19.2 QPS、P95 60.11 ms/P99 70.05 ms；混合窗口结果写入约 56.2 条/秒，relay 处理 20 个事件约 436 ms；初次重建约 131 ms，key 全丢失后的 SQL 重建约 132 ms。生产性能目标需要在实际参赛人数、题目数和刷新负载下再次测量，本实验只提供可重复的基线与正确性验收。
+
+## 实验 A：千人排行榜查询对照
+
+使用独立 MySQL 和 Redis 实例。测试为每次运行创建独立的 MySQL schema 和 Redis namespace。
+
+```bash
+CONTEST_TEST_MYSQL_DSN='...@tcp(127.0.0.1:23306)/oj_contest?parseTime=true' \
+CONTEST_TEST_REDIS_ADDR='127.0.0.1:26379' \
+  go test -count=1 -v ./services/contest/internal/data \
+  -run '^TestLeaderboardQueryProfile$' | tee leaderboard-query-profile.log
+```
+
+固定 1000 名上榜用户、10 题和每页 20 人。MySQL 基线使用关闭缓存的 Repository，Redis 热读使用已建好代次的 Repository。每轮每组先用同样的 40 次请求预热连接，再由 8 个并发 worker 各发 50 次请求。50 页每轮各读 8 次，两组使用同一套请求分配，并逐个校验总人数和条目内容。三轮的执行顺序为 MySQL → Redis、Redis → MySQL、MySQL → Redis。测量窗口无成绩写入，计时覆盖 Repository 调用。百分位采用最近秩法，汇总百分位使用每组 1200 个样本，汇总 QPS 为请求总数除以三轮测量窗口的总时长。
+
+冷读在 Redis 榜单构建前单独测量。每轮用新的 Repository 实例向尚无活动代次的 Redis 发起 8 个并发首页请求，MySQL 数据已由参考榜单查询预热。这里的 SQL 回源次数是服务指标 `sql_fallbacks` 的增量。按当前 SQL 实现，一个完整的 20 行查询执行 22 条 SELECT（总数、排名页和每名用户各一条题目明细），事务控制语句另计。MySQL 基线的 1200 个请求均直接读 SQL；热读的 1200 个请求均命中 Redis，排行榜请求内执行 0 条 SELECT。
+
+### 2026-12-03 实测
+
+测试代码提交 `5f94716`。Linux amd64（WSL2），Ryzen 7 8845H，16 逻辑 CPU，WSL 内存约 7.4 GiB，Go 1.26.0，Docker Desktop Engine 29.7.2。MySQL 8.4.11 和 Redis 7.4.11 使用项目 Compose 配置，未单独设置容器 CPU 或内存上限。客户端通过本机映射端口连接，测量范围为 Contest Repository。
+
+| 路径 | 轮次 | 请求数 | QPS | P50 (ms) | P95 (ms) | P99 (ms) | 命中 / 未命中 | 实际 SQL 回源 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| MySQL | 1 | 400 | 215.78 | 36.03 | 40.96 | 42.94 | — | — |
+| MySQL | 2 | 400 | 213.38 | 36.93 | 42.36 | 47.90 | — | — |
+| MySQL | 3 | 400 | 220.32 | 35.62 | 40.35 | 41.97 | — | — |
+| MySQL | 汇总 | 1200 | 216.45 | 36.22 | 41.01 | 44.32 | — | — |
+| Redis 热读 | 1 | 400 | 2539.00 | 2.92 | 4.61 | 6.77 | 400 / 0 | 0 |
+| Redis 热读 | 2 | 400 | 2862.01 | 2.65 | 3.91 | 4.34 | 400 / 0 | 0 |
+| Redis 热读 | 3 | 400 | 2816.43 | 2.62 | 4.15 | 5.09 | 400 / 0 | 0 |
+| Redis 热读 | 汇总 | 1200 | 2731.44 | 2.72 | 4.28 | 5.36 | 1200 / 0 | 0 |
+| Redis 冷读 | 1 | 8 | 245.66 | 32.30 | 32.54 | 32.54 | 0 / 8 | 1 |
+| Redis 冷读 | 2 | 8 | 245.02 | 32.51 | 32.55 | 32.55 | 0 / 8 | 1 |
+| Redis 冷读 | 3 | 8 | 252.77 | 31.48 | 31.61 | 31.61 | 0 / 8 | 1 |
+
+热读汇总 P95 从 41.006028 ms 降至 4.283961 ms，以 MySQL 为基准下降 **89.55%**。所有轮次的总人数、排序、分页及逐题结果均与 MySQL 参考结果一致。
