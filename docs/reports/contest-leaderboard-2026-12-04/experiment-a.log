@@ -1,0 +1,17 @@
+=== RUN   TestLeaderboardQueryProfile
+    leaderboard_query_integration_test.go:76: experiment=A go=go1.26.0 env=linux/amd64 cpu=16 gomaxprocs=16 participants=1000 problems=10 page_size=20 pages=50 workers=8 requests_per_worker=50 rounds=3
+    leaderboard_query_integration_test.go:85: experiment=A path=redis_cold round=1 requests=8 wall=32.564758ms qps=245.66 P50=32.298638ms P95=32.544709ms P99=32.544709ms hits=0 misses=8 SQL_fallbacks=1
+    leaderboard_query_integration_test.go:85: experiment=A path=redis_cold round=2 requests=8 wall=32.650785ms qps=245.02 P50=32.505795ms P95=32.552856ms P99=32.552856ms hits=0 misses=8 SQL_fallbacks=1
+    leaderboard_query_integration_test.go:85: experiment=A path=redis_cold round=3 requests=8 wall=31.649468ms qps=252.77 P50=31.475616ms P95=31.611836ms P99=31.611836ms hits=0 misses=8 SQL_fallbacks=1
+    leaderboard_query_integration_test.go:116: experiment=A path=mysql round=1 requests=400 wall=1.853765789s qps=215.78 P50=36.028587ms P95=40.958149ms P99=42.943925ms hits=0 misses=0 SQL_fallbacks=0
+    leaderboard_query_integration_test.go:116: experiment=A path=redis_hot round=1 requests=400 wall=157.542641ms qps=2539.00 P50=2.922616ms P95=4.608795ms P99=6.773036ms hits=400 misses=0 SQL_fallbacks=0
+    leaderboard_query_integration_test.go:116: experiment=A path=redis_hot round=2 requests=400 wall=139.761957ms qps=2862.01 P50=2.649319ms P95=3.906364ms P99=4.33986ms hits=400 misses=0 SQL_fallbacks=0
+    leaderboard_query_integration_test.go:116: experiment=A path=mysql round=2 requests=400 wall=1.874608069s qps=213.38 P50=36.927586ms P95=42.36359ms P99=47.897753ms hits=0 misses=0 SQL_fallbacks=0
+    leaderboard_query_integration_test.go:116: experiment=A path=mysql round=3 requests=400 wall=1.815529242s qps=220.32 P50=35.615877ms P95=40.345942ms P99=41.97463ms hits=0 misses=0 SQL_fallbacks=0
+    leaderboard_query_integration_test.go:116: experiment=A path=redis_hot round=3 requests=400 wall=142.023992ms qps=2816.43 P50=2.61745ms P95=4.152069ms P99=5.088731ms hits=400 misses=0 SQL_fallbacks=0
+    leaderboard_query_integration_test.go:129: experiment=A path=mysql round=0 requests=1200 wall=5.5439031s qps=216.45 P50=36.218604ms P95=41.006028ms P99=44.315486ms hits=0 misses=0 SQL_fallbacks=0
+    leaderboard_query_integration_test.go:129: experiment=A path=redis_hot round=0 requests=1200 wall=439.32859ms qps=2731.44 P50=2.724684ms P95=4.283961ms P99=5.357779ms hits=1200 misses=0 SQL_fallbacks=0
+    leaderboard_query_integration_test.go:132: experiment=A P95_reduction_pct=89.55
+--- PASS: TestLeaderboardQueryProfile (22.03s)
+PASS
+ok  	github.com/viggggil/go_oj_agent/services/contest/internal/data	22.043s

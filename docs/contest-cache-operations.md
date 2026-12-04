@@ -108,6 +108,8 @@ CONTEST_TEST_REDIS_ADDR='127.0.0.1:6379' \
 
 2026-10-05 的完整集成本地实验（Linux amd64、Ryzen 7 8845H、16 线程、Docker MySQL 8.4/Redis 7.4）：热读约 1124 QPS、命中率 100%、回源 0、P95 9.70 ms/P99 16.99 ms；SQL 单线程约 19.2 QPS、P95 60.11 ms/P99 70.05 ms；混合窗口结果写入约 56.2 条/秒，relay 处理 20 个事件约 436 ms；初次重建约 131 ms，key 全丢失后的 SQL 重建约 132 ms。生产性能目标需要在实际参赛人数、题目数和刷新负载下再次测量，本实验只提供可重复的基线与正确性验收。
 
+三项千人榜单实验的基线、逐轮结果和原始日志汇总见 [千人比赛排行榜实验报告](reports/contest-leaderboard-2026-12-04/REPORT.md)。
+
 ## 实验 A：千人排行榜查询对照
 
 使用独立 MySQL 和 Redis 实例。测试为每次运行创建独立的 MySQL schema 和 Redis namespace。
