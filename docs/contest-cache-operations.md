@@ -176,3 +176,58 @@ CONTEST_TEST_REDIS_ADDR='127.0.0.1:26379' \
 | 积压 | 汇总 | 288 | 1171.19 | **1882.45** | 2044.90 | — | — | — | — | — |
 
 六轮记录到的同页最大探测间隔为 27.91 ms，时钟采样最大半往返时间为 0.23 ms。六轮均无 relay 错误或 Redis 拒读，576 条更新全部可见，pending 和 dead 均归零，逐页比较通过。独立重放场景验证了 1 次成绩事件重复、1 次 v3 Outbox 重放和 1 次 v2 晚到，Redis 保留 v3，两个 Outbox 均完成确认。
+
+## 实验 C：缓存故障降级与代次重建
+
+使用独立 Docker MySQL 和 Redis。Redis 断连场景会终止并重启专用容器，关闭持久化以模拟空缓存恢复。在线丢键场景只删除当前比赛在随机测试 namespace 下的键。
+
+```bash
+MYSQL_PORT=23306 docker compose -p leaderboard-c -f deploy/compose/compose.yaml up -d --wait mysql
+docker run -d --name leaderboard-c-redis --label oj.experiment=leaderboard-c \
+  -p 127.0.0.1:26379:6379 redis:7.4-alpine \
+  redis-server --save '' --appendonly no
+
+set -o pipefail
+benchmark_password=$(docker compose -p leaderboard-c -f deploy/compose/compose.yaml \
+  exec -T mysql printenv MYSQL_ROOT_PASSWORD)
+CONTEST_TEST_MYSQL_DSN="root:${benchmark_password}@tcp(127.0.0.1:23306)/oj_contest?parseTime=true" \
+CONTEST_TEST_REDIS_ADDR=127.0.0.1:26379 \
+CONTEST_TEST_REDIS_FAULT_CONTAINER=leaderboard-c-redis \
+  go test -count=1 -v ./services/contest/internal/data \
+  -run '^TestLeaderboardRecoveryProfile$' | tee leaderboard-recovery-profile.log
+
+docker rm -fv leaderboard-c-redis
+docker compose -p leaderboard-c -f deploy/compose/compose.yaml down --volumes
+```
+
+- **负载。** 每种故障各 3 轮，每轮建立 1000 人、10 题的榜单。每 100 ms 并发发起 8 次首页请求，每页 20 人。故障确认后，每轮通过真实成绩投影事务写入 8 条 AC 和对应 Outbox，写入间隔 60 ms。榜单读写经过 Contest Repository。
+- **SQL 合并。** 请求窗口从故障确认开始，断连场景截止 Redis 首次 PING 成功，在线丢键场景截止维护完成代次重建。统计完整落在窗口内的全部波次。以每次请求执行一次 MySQL 全页查询为基准，差额来自 Singleflight 和 250 ms 内 SQL 页复用。首个有实际回源的全未命中波次单列，回源数采用紧贴 SQL 入口的 `sql_fallbacks` 增量。每次全页回源查询执行 22 条 SELECT，事务控制语句另计。
+- **恢复计时。** 起点为发起故障注入，断连场景确认 PING 失败后固定等待 2 秒再重启。首次 PING 成功记为 Redis 可连接。在线丢键场景以删键后的 PING 确认 Redis 仍在线。维护沿用 1 秒周期及 Repository 的 5 秒冷却，不清除冷却状态。重建耗时来自服务的重建指标，起点由维护完成时间减重建耗时估计。
+- **恢复判定。** 确认新代次已发布、全榜 50 页逐条与故障写入后的 MySQL 对照一致，且 Repository 至少已完成一轮 8 路全 Redis 命中。恢复耗时包含全榜校验和观察到命中的时间。恢复后继续用真实 relay 对账，确认 Outbox 无 pending/dead。故障期间还校验 SQL 页复用过期后的回源内容，以确认新成绩已可读。
+- **适用范围。** 本实验覆盖 Repository、本机 Docker 及其调度开销。HTTP、Gateway、判题执行、多实例部署和带持久化的 Redis 重启在测量范围之外。
+
+### 2026-12-04 实测
+
+测试代码提交 `a0775dc`。Linux amd64（WSL2），Ryzen 7 8845H，16 逻辑 CPU，约 7.4 GiB 内存，Go 1.26.0，Docker Desktop Engine 29.7.2，MySQL 8.4.11、Redis 7.4.11。容器未设单独的 CPU 或内存上限。实测 MySQL 映射端口为 3306，Redis 为 26379。原始输出见 [实验 C 日志](reports/contest-leaderboard-2026-12-04/experiment-c.log)。
+
+| 场景 | 轮次 | 成功/请求 | 错误 | 请求 P95 (ms) | 实际 SQL 回源 | 首波回源/请求 | 窗口回源减少 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Redis 断连并空实例重启 | 1 | 208/208 | 0 | 35.17 | 9 | 1/8 | 95.67% |
+| Redis 断连并空实例重启 | 2 | 200/200 | 0 | 32.28 | 9 | 1/8 | 95.50% |
+| Redis 断连并空实例重启 | 3 | 208/208 | 0 | 36.78 | 9 | 1/8 | 95.67% |
+| 在线丢失榜单键 | 1 | 128/128 | 0 | 53.05 | 16 | 1/8 | 87.50% |
+| 在线丢失榜单键 | 2 | 128/128 | 0 | 53.13 | 16 | 1/8 | 87.50% |
+| 在线丢失榜单键 | 3 | 128/128 | 0 | 51.17 | 16 | 1/8 | 87.50% |
+
+每轮请求 P95 按最近秩法计算。断连场景合计 616 次请求，执行 27 次全页 SQL 查询，降幅 95.62%。在线丢键合计 384 次请求，执行 48 次全页 SQL 查询，降幅 87.50%。六轮首个全未命中的回源波次均将 8 个请求合并为 1 次全页 SQL 查询。
+
+| 场景 | 轮次 | 故障确认 (s) | Redis 可连 (s) | 重建开始 (s) | 重建耗时 (s) | 全榜恢复 (s) | PING 至全榜恢复 (s) | 写入后 pending / 重试总次数 | 排空时刻 (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Redis 断连并空实例重启 | 1 | 1.553 | 4.100 | 5.560 | 0.683 | 6.397 | 2.298 | 8 / 16 | 6.399 |
+| Redis 断连并空实例重启 | 2 | 1.525 | 4.068 | 5.530 | 0.605 | 6.299 | 2.231 | 8 / 8 | 6.752 |
+| Redis 断连并空实例重启 | 3 | 1.552 | 4.104 | 5.560 | 0.690 | 6.399 | 2.295 | 8 / 16 | 6.400 |
+| 在线丢失榜单键 | 1 | 0.001 | 0.001 | 1.008 | 0.694 | 1.797 | 1.795 | 8 / 0 | 1.798 |
+| 在线丢失榜单键 | 2 | 0.002 | 0.002 | 1.008 | 0.687 | 1.796 | 1.794 | 8 / 0 | 1.798 |
+| 在线丢失榜单键 | 3 | 0.002 | 0.002 | 1.006 | 0.649 | 1.797 | 1.795 | 8 / 0 | 1.798 |
+
+各时刻以故障注入开始为零点。六轮共 48 条成绩写入成功，每轮重建 1 次且无失败。故障期 600 个回源结果与写入后的 MySQL 首页一致，恢复后 6 份全榜均通过 50 页逐项对比，最终 pending 和 dead 均为 0。以断连场景最慢一轮作为本地恢复指标，榜单在 **6.4 秒内**恢复，其中 Redis 首次可连至全榜恢复最长 **2.30 秒**。

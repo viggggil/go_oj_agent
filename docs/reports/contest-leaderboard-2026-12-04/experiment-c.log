@@ -1,0 +1,39 @@
+=== RUN   TestLeaderboardRecoveryProfile
+    leaderboard_recovery_profile_integration_test.go:61: experiment=C go=go1.26.0 env=linux/amd64 cpus=16 participants=1000 problems=10 page_size=20 readers=8 read_every=100ms writes=8 offline_hold=2s
+=== RUN   TestLeaderboardRecoveryProfile/disconnect
+=== RUN   TestLeaderboardRecoveryProfile/disconnect/round-1
+    leaderboard_recovery_profile_integration_test.go:67: experiment=C updated_fallback_pages_checked=136
+    leaderboard_recovery_profile_integration_test.go:67: experiment=C requests=208 successes=208 errors=0 P50=128.685µs P95=35.166639ms P99=36.418801ms SQL_fallbacks=9 first_wave=8 first_wave_SQL=1 first_wave_saved_pct=87.50 window_saved_pct=95.67
+    leaderboard_recovery_profile_integration_test.go:67: experiment=C fault_confirmed=1.552886914s redis_ready=4.09975415s rebuild_start=5.560237471s rebuild_done=6.243452471s rebuild_duration=683.215ms board_ready=6.397353798s redis_to_board=2.297599648s writes=8 writes_done=2.193161653s pending_after_writes=8 retries=16 pending_final=0 dead_final=0 drain_at=6.399325964s rebuilds=1 rebuild_failures=0
+=== RUN   TestLeaderboardRecoveryProfile/disconnect/round-2
+    leaderboard_recovery_profile_integration_test.go:67: experiment=C updated_fallback_pages_checked=136
+    leaderboard_recovery_profile_integration_test.go:67: experiment=C requests=200 successes=200 errors=0 P50=139.673µs P95=32.281347ms P99=34.324765ms SQL_fallbacks=9 first_wave=8 first_wave_SQL=1 first_wave_saved_pct=87.50 window_saved_pct=95.50
+    leaderboard_recovery_profile_integration_test.go:67: experiment=C fault_confirmed=1.524793098s redis_ready=4.06756077s rebuild_start=5.529527376s rebuild_done=6.134644376s rebuild_duration=605.117ms board_ready=6.298946818s redis_to_board=2.231386048s writes=8 writes_done=2.121858516s pending_after_writes=8 retries=8 pending_final=0 dead_final=0 drain_at=6.751869318s rebuilds=1 rebuild_failures=0
+=== RUN   TestLeaderboardRecoveryProfile/disconnect/round-3
+    leaderboard_recovery_profile_integration_test.go:67: experiment=C updated_fallback_pages_checked=136
+    leaderboard_recovery_profile_integration_test.go:67: experiment=C requests=208 successes=208 errors=0 P50=141.15µs P95=36.781109ms P99=39.175392ms SQL_fallbacks=9 first_wave=8 first_wave_SQL=1 first_wave_saved_pct=87.50 window_saved_pct=95.67
+    leaderboard_recovery_profile_integration_test.go:67: experiment=C fault_confirmed=1.551729264s redis_ready=4.103867839s rebuild_start=5.559778217s rebuild_done=6.250164217s rebuild_duration=690.386ms board_ready=6.398579957s redis_to_board=2.294712118s writes=8 writes_done=2.152581227s pending_after_writes=8 retries=16 pending_final=0 dead_final=0 drain_at=6.400215224s rebuilds=1 rebuild_failures=0
+=== RUN   TestLeaderboardRecoveryProfile/keys
+=== RUN   TestLeaderboardRecoveryProfile/keys/round-1
+    leaderboard_recovery_profile_integration_test.go:67: experiment=C updated_fallback_pages_checked=64
+    leaderboard_recovery_profile_integration_test.go:67: experiment=C requests=128 successes=128 errors=0 P50=34.209417ms P95=53.045223ms P99=53.255048ms SQL_fallbacks=16 first_wave=8 first_wave_SQL=1 first_wave_saved_pct=87.50 window_saved_pct=87.50
+    leaderboard_recovery_profile_integration_test.go:67: experiment=C fault_confirmed=1.201412ms redis_ready=1.201412ms rebuild_start=1.008149192s rebuild_done=1.701813192s rebuild_duration=693.664ms board_ready=1.796514719s redis_to_board=1.795313307s writes=8 writes_done=616.455301ms pending_after_writes=8 retries=0 pending_final=0 dead_final=0 drain_at=1.798038868s rebuilds=1 rebuild_failures=0
+=== RUN   TestLeaderboardRecoveryProfile/keys/round-2
+    leaderboard_recovery_profile_integration_test.go:67: experiment=C updated_fallback_pages_checked=64
+    leaderboard_recovery_profile_integration_test.go:67: experiment=C requests=128 successes=128 errors=0 P50=32.417547ms P95=53.129917ms P99=53.367239ms SQL_fallbacks=16 first_wave=8 first_wave_SQL=1 first_wave_saved_pct=87.50 window_saved_pct=87.50
+    leaderboard_recovery_profile_integration_test.go:67: experiment=C fault_confirmed=1.991619ms redis_ready=1.991619ms rebuild_start=1.008269825s rebuild_done=1.694855825s rebuild_duration=686.586ms board_ready=1.79601284s redis_to_board=1.794021221s writes=8 writes_done=598.889506ms pending_after_writes=8 retries=0 pending_final=0 dead_final=0 drain_at=1.797578551s rebuilds=1 rebuild_failures=0
+=== RUN   TestLeaderboardRecoveryProfile/keys/round-3
+    leaderboard_recovery_profile_integration_test.go:67: experiment=C updated_fallback_pages_checked=64
+    leaderboard_recovery_profile_integration_test.go:67: experiment=C requests=128 successes=128 errors=0 P50=33.787015ms P95=51.172128ms P99=51.442634ms SQL_fallbacks=16 first_wave=8 first_wave_SQL=1 first_wave_saved_pct=87.50 window_saved_pct=87.50
+    leaderboard_recovery_profile_integration_test.go:67: experiment=C fault_confirmed=1.546896ms redis_ready=1.546896ms rebuild_start=1.00638533s rebuild_done=1.65555433s rebuild_duration=649.169ms board_ready=1.796792491s redis_to_board=1.795245595s writes=8 writes_done=603.444148ms pending_after_writes=8 retries=0 pending_final=0 dead_final=0 drain_at=1.798088323s rebuilds=1 rebuild_failures=0
+--- PASS: TestLeaderboardRecoveryProfile (116.20s)
+    --- PASS: TestLeaderboardRecoveryProfile/disconnect (65.11s)
+        --- PASS: TestLeaderboardRecoveryProfile/disconnect/round-1 (21.98s)
+        --- PASS: TestLeaderboardRecoveryProfile/disconnect/round-2 (22.01s)
+        --- PASS: TestLeaderboardRecoveryProfile/disconnect/round-3 (21.12s)
+    --- PASS: TestLeaderboardRecoveryProfile/keys (51.03s)
+        --- PASS: TestLeaderboardRecoveryProfile/keys/round-1 (16.79s)
+        --- PASS: TestLeaderboardRecoveryProfile/keys/round-2 (17.12s)
+        --- PASS: TestLeaderboardRecoveryProfile/keys/round-3 (17.12s)
+PASS
+ok  	github.com/viggggil/go_oj_agent/services/contest/internal/data	116.210s
