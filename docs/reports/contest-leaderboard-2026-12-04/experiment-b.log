@@ -1,0 +1,40 @@
+=== RUN   TestLeaderboardFreshnessProfile
+    leaderboard_freshness_integration_test.go:46: experiment=B go=go1.26.0 os=linux/amd64 cpus=16 participants=1000 problems=10 rounds=3 updates=96 writers=4 write_every=200ms poll_every=20ms queue_every=50ms
+=== RUN   TestLeaderboardFreshnessProfile/steady
+=== RUN   TestLeaderboardFreshnessProfile/steady/round-1
+    leaderboard_freshness_integration_test.go:63: experiment=B clock_offset_start=-26.268µs clock_offset_end=-12.307µs clock_half_rtt_max=193.501µs
+    leaderboard_freshness_integration_test.go:64: experiment=B round=1 samples=96 write_per_sec=20.75 applied_per_sec=18.28 peak_pending=21 oldest=1.038139s drain=625.172702ms max_probe_gap=26.176353ms relay_errors=0 stale_probes=0 P50=626.661214ms P95=1.04186988s P99=1.073087089s
+=== RUN   TestLeaderboardFreshnessProfile/steady/round-2
+    leaderboard_freshness_integration_test.go:63: experiment=B clock_offset_start=20.411µs clock_offset_end=-25.409µs clock_half_rtt_max=197.047µs
+    leaderboard_freshness_integration_test.go:64: experiment=B round=2 samples=96 write_per_sec=20.75 applied_per_sec=18.42 peak_pending=21 oldest=1.031355s drain=586.02633ms max_probe_gap=24.61194ms relay_errors=0 stale_probes=0 P50=568.041548ms P95=1.003675038s P99=1.043204562s
+=== RUN   TestLeaderboardFreshnessProfile/steady/round-3
+    leaderboard_freshness_integration_test.go:63: experiment=B clock_offset_start=-9.186µs clock_offset_end=-42.672µs clock_half_rtt_max=225.857µs
+    leaderboard_freshness_integration_test.go:64: experiment=B round=3 samples=96 write_per_sec=20.76 applied_per_sec=15.35 peak_pending=21 oldest=1.0294s drain=1.628705872s max_probe_gap=27.905021ms relay_errors=0 stale_probes=0 P50=600.511581ms P95=1.003000404s P99=1.040062015s
+=== NAME  TestLeaderboardFreshnessProfile/steady
+    leaderboard_freshness_integration_test.go:73: experiment=B summary samples=288 P50=606.03145ms P95=1.021641588s P99=1.055502433s
+=== RUN   TestLeaderboardFreshnessProfile/backlog
+=== RUN   TestLeaderboardFreshnessProfile/backlog/round-1
+    leaderboard_freshness_integration_test.go:63: experiment=B clock_offset_start=-45.884µs clock_offset_end=3.624µs clock_half_rtt_max=220.404µs
+    leaderboard_freshness_integration_test.go:64: experiment=B round=1 samples=96 write_per_sec=20.75 applied_per_sec=18.42 peak_pending=41 oldest=2.02847s drain=584.437502ms max_probe_gap=26.734734ms relay_errors=0 stale_probes=0 P50=1.27222197s P95=1.882548472s P99=2.040172725s
+=== RUN   TestLeaderboardFreshnessProfile/backlog/round-2
+    leaderboard_freshness_integration_test.go:63: experiment=B clock_offset_start=-8.03µs clock_offset_end=-10.377µs clock_half_rtt_max=229.236µs
+    leaderboard_freshness_integration_test.go:64: experiment=B round=2 samples=96 write_per_sec=20.76 applied_per_sec=18.42 peak_pending=41 oldest=2.033802s drain=588.856688ms max_probe_gap=25.877493ms relay_errors=0 stale_probes=0 P50=1.28778506s P95=1.882453204s P99=2.044897049s
+=== RUN   TestLeaderboardFreshnessProfile/backlog/round-3
+    leaderboard_freshness_integration_test.go:63: experiment=B clock_offset_start=-23.977µs clock_offset_end=-20.206µs clock_half_rtt_max=201.935µs
+    leaderboard_freshness_integration_test.go:64: experiment=B round=3 samples=96 write_per_sec=20.76 applied_per_sec=18.42 peak_pending=41 oldest=2.032554s drain=587.816042ms max_probe_gap=26.212693ms relay_errors=0 stale_probes=0 P50=977.240909ms P95=1.864746193s P99=2.046389847s
+=== NAME  TestLeaderboardFreshnessProfile/backlog
+    leaderboard_freshness_integration_test.go:73: experiment=B summary samples=288 P50=1.171188158s P95=1.882453204s P99=2.044897049s
+--- PASS: TestLeaderboardFreshnessProfile (123.33s)
+    --- PASS: TestLeaderboardFreshnessProfile/steady (62.01s)
+        --- PASS: TestLeaderboardFreshnessProfile/steady/round-1 (19.81s)
+        --- PASS: TestLeaderboardFreshnessProfile/steady/round-2 (21.29s)
+        --- PASS: TestLeaderboardFreshnessProfile/steady/round-3 (20.92s)
+    --- PASS: TestLeaderboardFreshnessProfile/backlog (61.32s)
+        --- PASS: TestLeaderboardFreshnessProfile/backlog/round-1 (19.78s)
+        --- PASS: TestLeaderboardFreshnessProfile/backlog/round-2 (21.51s)
+        --- PASS: TestLeaderboardFreshnessProfile/backlog/round-3 (20.03s)
+=== RUN   TestLeaderboardFreshnessReplayAndOrdering
+    leaderboard_freshness_integration_test.go:431: experiment=B duplicate_result=1 duplicate_outbox=1 late_outbox=1 final_version=3 applied=2 pending=0 dead=0
+--- PASS: TestLeaderboardFreshnessReplayAndOrdering (15.42s)
+PASS
+ok  	github.com/viggggil/go_oj_agent/services/contest/internal/data	138.757s
